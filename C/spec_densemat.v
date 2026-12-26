@@ -495,7 +495,7 @@ Definition densematn_cfactor_spec :=
  POST [ tint ] let '(existT _ n M) := X in
    EX R: 'M_n,
     PROP (cholesky_jik_spec (map_mx optfloat_to_float (mirror_UT M)) R)
-    RETURN (Vint (Int.repr (Zcholesky_return (cholesky_return R))))
+    RETURN (Vint (Int.repr (cholesky_return R)))
     SEP (densematn sh (joinLU M (map_mx Some R)) p).
 
 Definition densemat_cfactor_spec :=
@@ -509,7 +509,7 @@ Definition densemat_cfactor_spec :=
  POST [ tint ] let '(existT _ n M) := X in
    EX R: 'M_n,
     PROP (cholesky_jik_spec (map_mx optfloat_to_float (mirror_UT M)) R)
-    RETURN (Vint (Int.repr (Zcholesky_return (cholesky_return R))))
+    RETURN (Vint (Int.repr (cholesky_return R)))
     SEP (densemat sh (joinLU M (map_mx Some R)) p).
 
 Definition densematn_csolve_spec :=

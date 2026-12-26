@@ -99,9 +99,11 @@ void densemat_print(densemat_t vm)
  * Cholesky factor.
  *
  * Return values:
- *  1 if positive definite (resulting diagonal all finite and positive)
- *  0 if positive semidefinite (resulting diagonal all finite and nonnegative) but not positive definite 
- *  -1 if error
+ *  1 if the computed diagonal is all finite and positive
+ *  0 if it is all finite and nonnegative, with at least one signed zero
+ *  -1 if a computed diagonal is nonfinite; this takes priority over zero
+ * These classify the computed factor, not the exact input matrix. A finite
+ * square root cannot be negative. The factorization always finishes its loops.
  * 
  * We will not bother to show the wrapper around the `densematn` version.
  */
@@ -110,8 +112,7 @@ int densematn_cfactor(double* A, int n)
   /* sdot method */
   int i,j,k;
   double s;
-  double err=1.0;
-  int scratch;
+  int err=1;
   for (j=0; j<n; j++) {
      for (i=0; i<j; i++) {
        s = densematn_get(A,n,i,j);
@@ -125,12 +126,14 @@ int densematn_cfactor(double* A, int n)
      	 s = s - rkj*rkj;
      }
      s = sqrt(s);
-     err *= frexp(s,&scratch);
+     /* A finite square root is nonnegative. Keep an error sticky, and
+        classify zero without multiplying an arbitrarily long list of pivots. */
+     if (s==0.0) {
+       if (err==1) err=0;
+     } else if (0.0*s!=0.0) err=-1;
      densematn_set(A,n,j,j, s);
   }
-  if (err==0.0) return 0;
-  if (0.0*err==0.0) return 1;
-  return -1;
+  return err;
 }
 
 //ldoc off

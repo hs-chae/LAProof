@@ -1,14 +1,20 @@
 # KNOWNTARGETS will not be passed along to CoqMakefile
-KNOWNTARGETS := Makefile.coq extra-stuff extra-stuff2
+KNOWNTARGETS := Makefile.coq extra-stuff extra-stuff2 check-cholesky-status
 # KNOWNFILES will not get implicit targets from the final rule, and so
 # depending on them won't invoke the submake
 # Warning: These files get declared as PHONY, so any targets depending
 # on them always get rebuilt
 KNOWNFILES   := Makefile _CoqProject
 
+$(KNOWNFILES): ;
+
 .PHONY: clean all coq verif 
 
 .DEFAULT_GOAL := invoke-coqmakefile
+
+.PHONY: check-cholesky-status
+check-cholesky-status:
+	$(MAKE) -C C/tests check
 
 invoke-coqmakefile: Makefile.coq
 	$(MAKE) --no-print-directory -f Makefile.coq $(filter-out $(KNOWNTARGETS),$(MAKECMDGOALS))

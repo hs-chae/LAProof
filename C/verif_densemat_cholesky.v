@@ -5,7 +5,7 @@
 
  For explanation see the prologue of [LAProof.C.spec_densemat] *)
 From VST.floyd Require Import proofauto VSU.
-From LAProof.accuracy_proofs Require Import solve_model.
+From LAProof.accuracy_proofs Require Import solve_model cholesky_status.
 From LAProof.C Require Import densemat spec_alloc spec_densemat floatlib matrix_model.
 From vcfloat Require Import FPStdCompCert FPStdLib.
 From VSTlib Require Import spec_math spec_malloc.
@@ -28,20 +28,20 @@ Open Scope logic.
 
 (** * [densemat_cfactor] verification: Cholesky factorization *)
 
-Definition cholesky_return' [n] (j: 'I_(S n)) (R: 'M[ftype the_type]_n) : ftype the_type := 
-   seq.foldl BMULT (Zconst the_type 1) (map (fun k => fst (BFREXP (R k k))) (seq.take j (ord_enum n))).
+Definition cholesky_return' [n] (j: 'I_(S n)) (R: 'M[ftype the_type]_n) : Z :=
+  CholeskyStatus.status (map (fun k => R k k) (seq.take j (ord_enum n))).
 
-Lemma cholesky_return'_e: forall n (R: 'M_n) (n': 'I_(S n)), 
+Lemma cholesky_return'_cases: forall n (j:'I_(S n)) (R:'M[ftype the_type]_n),
+  cholesky_return' j R = -1 \/ cholesky_return' j R = 0 \/ cholesky_return' j R = 1.
+Proof. intros. apply CholeskyStatus.status_cases. Qed.
+
+Lemma cholesky_return'_e: forall n (R: 'M_n) (n': 'I_(S n)),
      n = nat_of_ord n' -> cholesky_return' n' R = cholesky_return R.
 Proof.
-intros.
-unfold cholesky_return', cholesky_return.
-replace (nat_of_ord n') with (seq.size (ord_enum n)).
- 2: rewrite size_ord_enum, <- H; auto.
-rewrite seq.take_size.
-clear n' H.
-set (u := Zconst _ _). clearbody u.
-revert u; induction (ord_enum n); simpl; intros; auto.
+  intros. unfold cholesky_return', cholesky_return.
+  replace (nat_of_ord n') with (seq.size (ord_enum n)).
+  2: rewrite size_ord_enum, <- H; auto.
+  rewrite seq.take_size. reflexivity.
 Qed.
 
 Lemma body_densematn_cfactor: semax_body Vprog Gprog f_densematn_cfactor densematn_cfactor_spec.
@@ -57,14 +57,14 @@ forward.
 forward_for_simple_bound (Z.of_nat n) 
   (EX j':Z, EX j: 'I_(S n), EX R: 'M[ftype the_type]_n,
       PROP(j'=j; cholesky_jik_upto zero j A R)
-      LOCAL(temp _n (Vint (Int.repr n)); lvar _scratch tint v_scratch; temp _A p;
-                   temp _err (Vfloat (cholesky_return' j R)))
-      SEP(data_at_ Tsh tint v_scratch; densematn sh (joinLU M (map_mx Some R)) p))%assert.
+      LOCAL(temp _n (Vint (Int.repr n)); temp _A p;
+                   temp _err (Vint (Int.repr (cholesky_return' j R))))
+      SEP(densematn sh (joinLU M (map_mx Some R)) p))%assert.
 - Exists (lshift1 zero) A.
   entailer!!; [ split | ].
  +  apply cholesky_jik_upto_zero; auto.
  + unfold cholesky_return'. simpl. rewrite seq.take0. simpl.
-    f_equal. apply B754_finite_ext.
+    reflexivity.
  +
   apply derives_refl'; f_equal.
   subst A.
@@ -82,9 +82,9 @@ Intros. subst j'.
 forward_for_simple_bound (Z.of_nat j) 
   (EX i':Z, EX i: 'I_n, EX R: 'M[ftype the_type]_n,
       PROP(i' = Z.of_nat i; cholesky_jik_upto i j A R)
-      LOCAL(temp _j (Vint (Int.repr j)); temp _n (Vint (Int.repr n)); lvar _scratch tint v_scratch;  temp _A p; 
-                    temp _err (Vfloat (cholesky_return' j R)))
-      SEP(data_at_ Tsh tint v_scratch; densematn sh (joinLU M (map_mx Some R)) p))%assert.
+      LOCAL(temp _j (Vint (Int.repr j)); temp _n (Vint (Int.repr n));  temp _A p;
+                    temp _err (Vint (Int.repr (cholesky_return' j R))))
+      SEP(densematn sh (joinLU M (map_mx Some R)) p))%assert.
  + Exists (@Ordinal n O ltac:(clear - H2; lia)) R.
    entailer!!.
  + clear H4 R.  rename R0 into R.
@@ -100,9 +100,9 @@ forward_for_simple_bound (Z.of_nat j)
       PROP(k'=Z.of_nat k; cholesky_jik_upto i (lshift1 j) A R)
       LOCAL(temp _s (val_of_float (subtract_loop_jik (A i j) R i j k) );
             temp _i (Vint (Int.repr i)); temp _j (Vint (Int.repr j)); 
-            temp _n (Vint (Int.repr n));  lvar _scratch tint v_scratch; temp _A p;
-                    temp _err (Vfloat (cholesky_return' (lshift1 j) R)))
-      SEP(data_at_ Tsh tint v_scratch; densematn sh (joinLU M (map_mx Some R)) p))%assert.
+            temp _n (Vint (Int.repr n));  temp _A p;
+                    temp _err (Vint (Int.repr (cholesky_return' (lshift1 j) R))))
+      SEP(densematn sh (joinLU M (map_mx Some R)) p))%assert.
     pose proof (ltn_ord i); lia.
   * Exists zero. entailer!!. f_equal. unfold subtract_loop_jik. simpl. rewrite seq.take0.
     destruct (H5 i j) as [_ [_ [_ H8]]]. rewrite H8; auto.
@@ -141,7 +141,7 @@ forward_for_simple_bound (Z.of_nat j)
     entailer!!. split3. subst i1. simpl.  lia.
     apply update_i_lt_j; auto. lia.
     f_equal. unfold cholesky_return'. f_equal.
-    f_equal; extensionality k; unfold update_mx; rewrite mxE; repeat destruct (Nat.eq_dec _ _); auto; lia.
+    f_equal. apply List.map_ext; intro k; unfold update_mx; rewrite mxE; repeat destruct (Nat.eq_dec _ _); auto; lia.
     apply derives_refl'. f_equal.
      apply matrixP. intros i' j'.
      unfold update_mx, joinLU, map_mx.
@@ -159,9 +159,9 @@ forward_for_simple_bound (Z.of_nat j)
       PROP(k' = Z.of_nat k)
       LOCAL(temp _s (val_of_float (subtract_loop_jik (A i i) R i i k) );
             temp _j (Vint (Int.repr i)); 
-            temp _n (Vint (Int.repr n));   lvar _scratch tint v_scratch; temp _A p;
-            temp _err (Vfloat (cholesky_return' (lshift1 i) R)))
-      SEP(data_at_ Tsh tint v_scratch; densematn sh (joinLU M (map_mx Some R)) p)).
+            temp _n (Vint (Int.repr n));   temp _A p;
+            temp _err (Vint (Int.repr (cholesky_return' (lshift1 i) R))))
+      SEP(densematn sh (joinLU M (map_mx Some R)) p)).
   * Exists zero. entailer!!. unfold subtract_loop_jik. simpl. rewrite seq.take0.
     f_equal. destruct (H4 i i) as [_ [_ [? ?]]]. symmetry; apply H6; lia.
   * Intros. subst i0.
@@ -182,8 +182,45 @@ forward_for_simple_bound (Z.of_nat j)
  unfold BSQRT, UNOP. f_equal. extensionality x. simpl. f_equal. apply proof_irr.
 *)
     set (s := BSQRT _).
-    forward_call (s, v_scratch, Tsh).
-    forward.
+    forward_if
+      (PROP ()
+       LOCAL (temp _s (val_of_float s); temp _j (Vint (Int.repr i));
+              temp _n (Vint (Int.repr n)); temp _A p;
+              temp _err (Vint (Int.repr
+                (Z.min (cholesky_return' (lshift1 i) R) (CholeskyStatus.diagonal_class s)))))
+       SEP (densematn sh (joinLU M (map_mx Some R)) p))%assert.
+    { forward_if.
+      - forward. entailer!!.
+        assert (HC: CholeskyStatus.diagonal_class s = 0).
+        { clearbody s. destruct s as [sg|sg|sg pl Hpl|sg m e Hme];
+            destruct sg; cbn in H6 |- *; try discriminate; reflexivity. }
+        rewrite HC.
+        destruct (cholesky_return'_cases n (lshift1 i) R) as [HE|[HE|HE]];
+          rewrite HE in *; try discriminate; reflexivity.
+      - forward. entailer!!.
+        assert (HC: CholeskyStatus.diagonal_class s = 0).
+        { clearbody s. destruct s as [sg|sg|sg pl Hpl|sg m e Hme];
+            destruct sg; cbn in H6 |- *; try discriminate; reflexivity. }
+        rewrite HC.
+        destruct (cholesky_return'_cases n (lshift1 i) R) as [HE|[HE|HE]];
+          rewrite HE in *; try contradiction; reflexivity.
+    }
+    { forward_if.
+      - forward. entailer!!.
+        assert (HC: CholeskyStatus.diagonal_class s = -1).
+        { clearbody s. destruct s as [sg|sg|sg pl Hpl|sg m e Hme];
+            destruct sg; cbn in H7 |- *; try discriminate; reflexivity. }
+        rewrite HC.
+        destruct (cholesky_return'_cases n (lshift1 i) R) as [HE|[HE|HE]];
+          rewrite HE; reflexivity.
+      - forward. entailer!!.
+        assert (HC: CholeskyStatus.diagonal_class s = 1).
+        { clearbody s. destruct s as [sg|sg|sg pl Hpl|sg m e Hme];
+            destruct sg; cbn in H6,H7 |- *; try discriminate; reflexivity. }
+        rewrite HC.
+        destruct (cholesky_return'_cases n (lshift1 i) R) as [HE|[HE|HE]];
+          rewrite HE; reflexivity.
+    }
     forward_densematn_set  (joinLU M (map_mx Some R)) i i p sh (BSQRT (subtract_loop_jik (A i i) R i i i)).
     assert (Datatypes.is_true (ssrnat.leq (S (S i)) (S n))) by (lia).
     Exists (@Ordinal (S n) (S i) H6).
@@ -192,8 +229,9 @@ forward_for_simple_bound (Z.of_nat j)
     apply cholesky_jik_upto_newrow; auto.
     f_equal. unfold cholesky_return'.  simpl.
     rewrite (take_snoc i) by (rewrite size_ord_enum; simpl; lia).
-   rewrite seq.map_cat. rewrite seq.foldl_cat. simpl.
-   change BMULT with Float.mul. f_equal. f_equal.
+   rewrite seq.map_cat. simpl seq.map.
+   rewrite CholeskyStatus.status_snoc.
+   f_equal. f_equal. f_equal.
    change @seq.map with @map.
    apply map_ext_in. intros. unfold update_mx.
    rewrite mxE.
@@ -222,10 +260,7 @@ forward_for_simple_bound (Z.of_nat j)
       intros i j; destruct (H3 i j) as [H4 _]; apply H4; pose proof (ltn_ord j); lia.
   }
   rewrite cholesky_return'_e by lia.
-  forward_if; [ | forward_if]; forward; Exists R; fold A; entailer!!.
-  + f_equal. f_equal. destruct (cholesky_return R); try destruct s; try discriminate; auto.
-  + f_equal. f_equal. destruct (cholesky_return R); try destruct s; try discriminate; auto.
-  + f_equal. f_equal. destruct (cholesky_return R); try destruct s; try discriminate; auto.
+  forward. Exists R. fold A. entailer!!.
 Qed.
 
 Lemma body_densemat_cfactor: semax_body Vprog Gprog f_densemat_cfactor densemat_cfactor_spec.
@@ -460,11 +495,10 @@ start_function.
 pose (X := existT _ n A  :  {n & 'M[option (ftype the_type)]_n}).
 forward_call (shA,X,p); clear X.
 Intros R.
-forward_if (Zcholesky_return(cholesky_return R)=1%Z).
+assert (HRANGE := cholesky_return_cases R).
+forward_if (cholesky_return R=1%Z).
 - forward_call. contradiction.
 - forward. entailer!!. 
-  destruct (cholesky_return R); try discriminate.
-  destruct s,m; try discriminate; reflexivity.
 - (* After the if statement *)
 pose (X := existT _ n ((joinLU A (map_mx Some R)),x)  :  {n & 'M[option (ftype the_type)]_n * 'cV[ftype the_type]_n}%type).
 forward_call (shA,sh,X,p,xp); clear X.

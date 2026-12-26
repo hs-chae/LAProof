@@ -1,6 +1,6 @@
 (** * LAProof.accuracy_proofs.solve_model: models of Cholesky decomposition and triangular solve *)
 
-From LAProof.accuracy_proofs Require Import preamble common float_acc_lems.
+From LAProof.accuracy_proofs Require Import preamble common float_acc_lems cholesky_status.
 From vcfloat Require Import FPStdLib FPStdCompCert.
 From LAProof Require Import accuracy_proofs.mv_mathcomp.
 
@@ -70,7 +70,8 @@ Definition cholesky_success {t} [n: nat] (A R: 'M[ftype t]_n) : Prop :=
    forall i, Binary.is_finite_strict _ _ (R i i).
 
 
-(* Test a Cholesky result for pos-def (1), pos-semidef (0), error(-1) *)
+(* Classify one computed diagonal. Positivity of a finite nonzero
+   computed diagonal follows from the square-root equation below. *)
 Definition Zcholesky_return {t} (x: ftype t) : Z :=
  match x with 
  | Binary.B754_zero _ _ _ => 0%Z
@@ -78,11 +79,56 @@ Definition Zcholesky_return {t} (x: ftype t) : Z :=
  | _ => -1%Z
  end.
 
+Lemma Zcholesky_return_class (x:ftype t) :
+  Zcholesky_return x = CholeskyStatus.diagonal_class x.
+Proof. destruct x; reflexivity. Qed.
+
 Definition BFREXP [t] (x: ftype t): (ftype t * Z) :=
   Binary.Bfrexp (fprec t) (femax t) (fprec_gt_0 t) x.
 
-Definition cholesky_return {t} [n] (R: 'M[ftype t]_n) : ftype t :=
-     foldl (fun (x: ftype t) (i: 'I_n) => BMULT x (fst (BFREXP (R i i)))) (Zconst t 1) (ord_enum n).
+Definition cholesky_return {t} [n] (R: 'M[ftype t]_n) : Z :=
+  CholeskyStatus.status (map (fun i => R i i) (ord_enum n)).
+
+Lemma cholesky_return_one [n] (R: 'M[ftype t]_n) :
+  cholesky_return R = 1%Z <->
+  forall i, Binary.is_finite_strict _ _ (R i i) = true.
+Proof.
+  unfold cholesky_return.
+  rewrite CholeskyStatus.status_success List.Forall_map List.Forall_forall.
+  split; intros H i.
+  - apply H. apply /Iter.In_mem. apply mem_ord_enum.
+  - intros Hi. apply H.
+Qed.
+
+Lemma cholesky_return_cases [n] (R: 'M[ftype t]_n) :
+  cholesky_return R = (-1)%Z \/ cholesky_return R = 0%Z \/ cholesky_return R = 1%Z.
+Proof. apply CholeskyStatus.status_cases. Qed.
+
+Lemma cholesky_return_error [n] (R: 'M[ftype t]_n) :
+  cholesky_return R = (-1)%Z <->
+  exists i, Binary.is_finite (R i i) = false.
+Proof.
+  unfold cholesky_return.
+  rewrite CholeskyStatus.status_error List.Exists_map List.Exists_exists.
+  split.
+  - intros [i [HI HF]]. exists i. exact HF.
+  - intros [i HF]. exists i. split; [apply /Iter.In_mem; apply mem_ord_enum|exact HF].
+Qed.
+
+Lemma cholesky_return_zero [n] (R: 'M[ftype t]_n) :
+  cholesky_return R = 0%Z <->
+  (forall i, Binary.is_finite (R i i) = true) /\
+  exists i, Zcholesky_return (R i i) = 0%Z.
+Proof.
+  unfold cholesky_return.
+  rewrite CholeskyStatus.status_zero List.Forall_map List.Exists_map
+    List.Forall_forall List.Exists_exists.
+  split; intros [HF HZ]; split.
+  - intros i. apply HF. apply /Iter.In_mem. apply mem_ord_enum.
+  - destruct HZ as [i [HI HZ]]. exists i. exact HZ.
+  - intros i HI. apply HF.
+  - destruct HZ as [i HZ]. exists i. split; [apply /Iter.In_mem; apply mem_ord_enum|exact HZ].
+Qed.
 
 (** Functional models of forward substitution and back substitution *)
 
@@ -263,35 +309,69 @@ Qed.
 Lemma cholesky_return_success:
   forall [n] (A R: 'M[ftype t]_n),
     cholesky_jik_spec A R ->
-    Zcholesky_return (cholesky_return R) = 1%Z ->
+    cholesky_return R = 1%Z ->
     cholesky_success A R.
 Proof.
-intros n A R H H0.
-split; auto.
-unfold cholesky_return in H0.
-assert (Forall (fun i =>  Binary.is_finite_strict _ _ (R i i)) (ord_enum n)).
-2:{
-rewrite Forall_forall in H1. intro; apply H1.
-apply /Iter.In_mem. apply mem_ord_enum.
-}
-rewrite -(revK (ord_enum n)) in H0|-*.
-rewrite foldl_rev in H0.
-set al := rev (ord_enum n) in H0|-*.
-clearbody al.
-set f := (fun x => _) in H0.
-assert (Binary.is_finite_strict _ _ (foldr f (Zconst t 1) al)) 
-   by (clear - H0;  destruct (foldr f (Zconst t 1) al); try discriminate H0; auto).
-clear - H1.
-rewrite rev_List_rev.
-apply Forall_rev.
-induction al; constructor.
--
-simpl in H1.
-apply BMULT_finite_strict_e in H1. destruct H1.
-apply BFREXP_finite_strict_e in H0. auto.
--
-apply IHal.
-apply BMULT_finite_strict_e in H1. apply H1.
+  intros n A R H H0. split; auto.
+  exact ((proj1 (cholesky_return_one R)) H0).
+Qed.
+
+Lemma cholesky_return_positive:
+  forall [n] (A R: 'M[ftype t]_n),
+    cholesky_jik_spec A R ->
+    (forall i, Binary.is_finite (R i i) = true /\ (0 < FT2R (R i i))%Re) ->
+    cholesky_return R = 1%Z.
+Proof.
+  intros n A R H HR. apply (proj2 (cholesky_return_one R)). intros i.
+  destruct (HR i) as [HF HP].
+  destruct (R i i); try discriminate HF; try reflexivity;
+    cbn in HP; lra.
+Qed.
+
+Lemma BSQRT_sign_nonnegative: forall x:ftype t,
+   match BSQRT x with Binary.B754_finite _ _ false _ _ _ => true
+                      | Binary.B754_zero _ _ _ => true
+                      | Binary.B754_infinity _ _ false => true
+                      | Binary.B754_nan _ _ _ _ _ => true
+                      | _ => false
+   end = true.
+Proof.
+  intros.
+  unfold BSQRT, UNOP, Binary.Bsqrt, Binary.BSN2B.
+  destruct (BinarySingleNaN.Bsqrt_correct (fprec t) (femax t) (fprec_gt_0 t)
+    (fprec_lt_femax t) BinarySingleNaN.mode_NE (Binary.B2BSN _ _ x)) as [? [? ?]].
+  set x' := BinarySingleNaN.Bsqrt BinarySingleNaN.mode_NE
+    (Binary.B2BSN (fprec t) (femax t) x) in H,H0,H1|-*.
+  destruct x eqn:Hx; try destruct s; simpl in *; try discriminate; auto.
+  destruct x'; simpl in *; try discriminate; auto.
+  rewrite H1; auto.
+Qed.
+
+Lemma cholesky_success_positive:
+  forall [n] (A R: 'M[ftype t]_n),
+    cholesky_success A R -> forall i, (0 < FT2R (R i i))%Re.
+Proof.
+  intros n A R [HJ HF] i.
+  destruct (HJ i i) as [_ HS]. specialize (HS (Logic.eq_refl _)).
+  pose proof (BSQRT_sign_nonnegative (subtract_loop_jik (A i i) R i i i)) as HP.
+  rewrite <- HS in HP. specialize (HF i).
+  destruct (R i i); try discriminate HF.
+  destruct s; try discriminate HP.
+  simpl. apply Float_prop.F2R_gt_0. simpl. lia.
+Qed.
+
+Lemma cholesky_return_positive_iff:
+  forall [n] (A R: 'M[ftype t]_n),
+    cholesky_jik_spec A R ->
+    (cholesky_return R = 1%Z <->
+     forall i, Binary.is_finite (R i i) = true /\ (0 < FT2R (R i i))%Re).
+Proof.
+  intros n A R HJ. split.
+  - intros HR i. pose proof (cholesky_return_success A R HJ HR) as HS.
+    split.
+    + apply is_finite_strict_finite. exact ((proj2 HS) i).
+    + exact (cholesky_success_positive A R HS i).
+  - intros HP. exact (cholesky_return_positive A R HJ HP).
 Qed.
 
 Lemma backward_subst_UT: forall  [n] (R1 R2 : 'M[ftype t]_n) (x: 'cV[ftype t]_n),
