@@ -583,14 +583,90 @@ Inductive sum_any {t}: forall (v: vector t) (s: ftype t), Prop :=
 | Sum_Any_split: forall al bl a b, sum_any al a -> sum_any bl b -> sum_any (al++bl) (BPLUS a b)
 | Sum_Any_perm: forall al bl s, Permutation al bl -> sum_any al s -> sum_any bl s.
 
-Require LAProof.accuracy_proofs.common.
+Require Import VST.floyd.proofauto vcfloat.VCFloat vcfloat.FPStdCompCert.
 
-Lemma sum_any_accuracy{t}: forall (v: vector t) (s: ftype t), 
-  let mag := fold_left Rmax (map FT2R v) R0 in
-  sum_any v s ->
-  (Rabs (fold_left Rplus (map FT2R v) R0 - FT2R s) <= @common.g t (length v) * (INR (length v) * mag))%R.
-(* see Theorem fSUM in LAProof/accuracy_proofs/sum_acc.v *)
-Admitted.
+From LAProof.C Require Import sum_any_lemmas.
+Require LAProof.accuracy_proofs.float_acc_lems.
+Open Scope R_scope.
+Section Any.
+Import FPStdLib.
+Open Scope R_scope.
+Context {t:FPStdLib.type}.
+Local Notation F := (@FT2R t).
+Local Notation fin := (@Binary.is_finite (fprec t) (femax t)).
+Local Notation eps := (@common.default_rel t).
+Local Definition sum_any_l1_bound (v:vector t) s :=
+ Rabs(total (map F v)- F s) <= growth eps (length (map F v)) * mass (map F v).
+
+Local Lemma sum_any_plus_left (x y:ftype t) : fin (BPLUS x y) = true -> F x = 0 -> F (BPLUS x y) = F y.
+Proof.
+ intros h e. destruct (float_acc_lems.BPLUS_correct _ _ h) as [[_ f] E].
+ assert (f':fin (BPLUS y (Zconst t 0)) = true).
+ { revert f. unfold BPLUS,BINOP,Zconst. destruct y; simpl; auto; destruct s; simpl;auto. }
+ destruct (float_acc_lems.BPLUS_correct _ _ f') as [_ G].
+ rewrite float_acc_lems.BPLUS_B2R_zero in G by exact f.
+ rewrite float_acc_lems.FT2R_Zconst_0,Rplus_0_r in G.
+ rewrite E,e,Rplus_0_l. symmetry;exact G.
+Qed.
+Local Lemma sum_any_empty (x:ftype t) : sum_any_l1_bound [] x -> F x = 0.
+Proof.
+ intro h. change (Rabs (0-F x)<=growth eps 0*0) in h. rewrite Rmult_0_r,Rabs_minus_sym,Rminus_0_r in h. destruct (Rcase_abs (F x)) as [k|k]; [rewrite Rabs_left in h by lra|rewrite Rabs_right in h by lra];lra.
+Qed.
+Local Lemma sum_any_genuine (l:vector t) : l<>[] -> map F l<>[].
+Proof. destruct l; simpl;congruence. Qed.
+Local Lemma sum_any_nil_dec (l:vector t) : l=[] \/ l<>[]. Proof. destruct l;[left;reflexivity | right;discriminate]. Qed.
+Lemma sum_any_accuracy_tree (v:vector t) s : sum_any v s -> fin s=true -> sum_any_l1_bound v s.
+Proof.
+ intro tree. induction tree as [|x|l r a b hl il hr ir|l r x p h ih]; intro f.
+ - unfold sum_any_l1_bound. rewrite (@float_acc_lems.FT2R_Zconst_0 t). cbn [total map fold_right mass].
+   replace (0-0) with 0 by ring. rewrite Rabs_R0,Rmult_0_r; lra.
+ - unfold sum_any_l1_bound. cbn [map length total fold_right mass]. rewrite Rplus_0_r. replace (F x-F x) with 0 by ring. rewrite Rabs_R0.
+   apply Rmult_le_pos; [apply grow,common.default_rel_ge_0|pose proof (Rabs_pos (F x));lra].
+ - destruct (float_acc_lems.BPLUS_finite_e _ _ f) as [fa fb]. specialize (il fa);specialize (ir fb).
+   destruct (sum_any_nil_dec l) as [-> | nl].
+   { unfold sum_any_l1_bound. rewrite (sum_any_plus_left _ _ f (sum_any_empty _ il)). exact ir. }
+   destruct (sum_any_nil_dec r) as [-> | nr].
+   { unfold sum_any_l1_bound. rewrite (float_acc_lems.Bplus_0R _ _ f (sum_any_empty _ ir)), app_nil_r. exact il. }
+   unfold sum_any_l1_bound. rewrite map_app. apply (sum_any_lemmas.join eps (map F l) (map F r) (F a) (F b)); [apply common.default_rel_ge_0|apply sum_any_genuine;assumption|apply sum_any_genuine;assumption|exact il|exact ir|].
+   apply float_acc_lems.BPLUS_accurate'; exact f.
+ - specialize (ih f). unfold sum_any_l1_bound in *.
+   pose proof (Permutation_map F p) as pp.
+   rewrite <- (Permutation_length pp), <- (perm_total _ _ pp), <- (perm_mass _ _ pp). assumption.
+Qed.
+
+(** The finite result hypothesis excludes overflow; it also propagates to
+    every child of the permitted summation tree. No sign or order restriction
+    is imposed on the inputs. *)
+Lemma sum_any_accuracy_l1 (v: vector t) (s: ftype t) :
+  sum_any v s -> fin s = true ->
+  (Rabs (fold_left Rplus (map F v) R0 - F s) <=
+    @common.g t (length v) *
+    fold_left Rplus (map Rabs (map F v)) R0)%R.
+Proof.
+  intros h f.
+  rewrite !total_left, !Rplus_0_l.
+  pose proof (sum_any_accuracy_tree _ _ h f) as H.
+  unfold sum_any_l1_bound in H. rewrite map_length in H.
+  exact H.
+Qed.
+
+(** A convenient maximum-magnitude corollary of the L1 bound. *)
+Lemma sum_any_accuracy (v: vector t) (s: ftype t) :
+  let mag := fold_left Rmax (map Rabs (map F v)) R0 in
+  sum_any v s -> fin s = true ->
+  (Rabs (fold_left Rplus (map F v) R0 - F s) <=
+    @common.g t (length v) * (INR (length v) * mag))%R.
+Proof.
+  intros mag h f.
+  eapply Rle_trans; [exact (sum_any_accuracy_l1 _ _ h f)|].
+  apply Rmult_le_compat_l; [apply common.g_pos|].
+  rewrite total_left, Rplus_0_l.
+  pose proof (peak_bound (map F v) R0) as H.
+  rewrite map_length in H. exact H.
+Qed.
+End Any.
+Close Scope R_scope.
+Import FPStdLib.
 
 Record coo_matrix {t: type} := {
   coo_rows: Z;

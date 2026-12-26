@@ -22,6 +22,7 @@ accuracy_proofs/export.v
 accuracy_proofs/solve_model.v
 
 C/floatlib.v
+C/sum_any_lemmas.v
 C/sparse_model.v
 C/sparse.v
 C/spec_sparse.v
@@ -62,3 +63,5 @@ C/cblas/scal_model.v
 C/cblas/stride_model.v
 C/cblas/spec_dscal.v
 C/cblas/verif_dscal.v
+
+C/test_sum_any.v
